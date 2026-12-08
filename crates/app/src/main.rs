@@ -169,8 +169,20 @@ fn main() {
         cx.on_action(|_: &OpenVerseOfTheDay, cx| open_reader(Some(verse_of_the_day()), cx));
         cx.on_action(tray::copy_verse_of_the_day);
         cx.on_action(|action: &SetColorMode, cx| set_color_mode(action.mode, cx));
-        cx.on_action(|action: &SetLightTheme, cx| set_light_theme(action.theme, cx));
-        cx.on_action(|action: &SetDarkTheme, cx| set_dark_theme(action.theme, cx));
+        // The palette and View menu list every theme. Picking one for the other mode also
+        // switches to that mode, so the window shows the choice.
+        cx.on_action(|action: &SetLightTheme, cx| {
+            set_light_theme(action.theme, cx);
+            if gpui_kit::component::Theme::global(cx).mode.is_dark() {
+                set_color_mode(ColorMode::Light, cx);
+            }
+        });
+        cx.on_action(|action: &SetDarkTheme, cx| {
+            set_dark_theme(action.theme, cx);
+            if !gpui_kit::component::Theme::global(cx).mode.is_dark() {
+                set_color_mode(ColorMode::Dark, cx);
+            }
+        });
         cx.on_action(|action: &SetFontPairing, cx| {
             cx.update_global::<Settings, _>(|s, _| {
                 s.font_pairing = action.pairing;

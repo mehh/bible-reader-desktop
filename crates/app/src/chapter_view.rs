@@ -506,4 +506,25 @@ mod tests {
         assert_eq!(jesus.font_weight, Some(FontWeight::BOLD));
         assert!(jesus.underline.is_some());
     }
+
+    #[test]
+    fn accessible_red_letter_needs_red_letter_on() {
+        let mut block = Block::new(BlockKind::Paragraph);
+        block.push_text(
+            "Truly, truly",
+            TextStyle {
+                jesus: true,
+                ..Default::default()
+            },
+        );
+        let r = render_block(
+            &block,
+            None,
+            |v| VerseId::new(43, 3, v),
+            &|_| 0,
+            &palette(),
+            &options(false, true),
+        );
+        assert!(r.highlights.is_empty());
+    }
 }
