@@ -353,7 +353,7 @@ fn pages(cx: &App, open: OpenPage) -> Vec<SettingPage> {
                     ),
                 )
                 .description(
-                    "Use bold, underline and a blue color so Jesus' words stay clear without relying on red alone.",
+                    "Use bold, underline and a blue color so Jesus' words stay clear without relying on red alone. Applies when Red letter is on.",
                 )
                 .keywords(["accessible", "a11y", "colorblind", "deuteranopia", "protanopia"]),
                 SettingItem::new(

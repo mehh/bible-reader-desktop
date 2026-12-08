@@ -366,7 +366,8 @@ impl DarkTheme {
     }
 }
 
-/// Quick presets used by menus, the palette, screenshots and migration.
+/// The old flat appearance. Read from legacy `settings.json` and used by
+/// screenshot steps.
 /// Prefer `ColorMode` + `LightTheme` / `DarkTheme` for new UI.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -379,30 +380,6 @@ pub enum Appearance {
 }
 
 impl Appearance {
-    pub const ALL: [Appearance; 4] = [Self::System, Self::Light, Self::Sepia, Self::Dark];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Light => "light",
-            Self::Sepia => "sepia",
-            Self::Dark => "dark",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.key() == key)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::System => "Match System",
-            Self::Light => "White (Light)",
-            Self::Sepia => "Sepia (Light)",
-            Self::Dark => "Night (Dark)",
-        }
-    }
-
     /// Write this preset into mode + per-mode theme fields.
     pub fn apply_preset(self, settings: &mut Settings) {
         match self {
@@ -598,18 +575,6 @@ impl Settings {
         }
     }
 
-    /// Preset that best matches the current mode + themes (for menu checks).
-    pub fn appearance_preset(&self) -> Appearance {
-        match self.color_mode {
-            ColorMode::System => Appearance::System,
-            ColorMode::Dark => Appearance::Dark,
-            ColorMode::Light => match self.light_theme {
-                LightTheme::White => Appearance::Light,
-                LightTheme::Sepia => Appearance::Sepia,
-            },
-        }
-    }
-
     /// Move `chapter` to the front of the recent list.
     pub fn push_recent(&mut self, chapter: ChapterRef) {
         let key = (chapter.book, chapter.chapter);
@@ -692,6 +657,21 @@ mod appearance_tests {
         assert!(!s.effective_dark(true));
         s.color_mode = ColorMode::Dark;
         assert!(s.effective_dark(false));
+    }
+
+    #[test]
+    fn legacy_settings_json_migrates_through_serde() {
+        let mut s: Settings = serde_json::from_str(r#"{"appearance":"sepia"}"#).unwrap();
+        migrate_appearance(&mut s);
+        assert_eq!(s.color_mode, ColorMode::Light);
+        assert_eq!(s.light_theme, LightTheme::Sepia);
+        assert!(s.appearance_setup_done);
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("\"appearance\""));
+
+        let mut s: Settings = serde_json::from_str(r#"{"dark":true}"#).unwrap();
+        migrate_appearance(&mut s);
+        assert_eq!(s.color_mode, ColorMode::Dark);
     }
 }
 

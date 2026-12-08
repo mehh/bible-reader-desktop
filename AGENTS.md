@@ -33,7 +33,7 @@ crates/
     fonts.rs        bundled typefaces (assets/fonts/*.ttf, OFL) registered at startup for the font pairings
     library.rs      Library (open translations), Settings (persisted JSON: tabs, recents, appearance), data_dir()
     app_icon.rs     the app icon (assets/AppIcon-{64,256}.png) as an image: toolbar, Settings sidebar badge and About page
-    appearance.rs   applies System / Light / Sepia / Dark to gpui-kit's Theme
+    appearance.rs   applies the color mode (System / Light / Dark) and its theme (White, Sepia, Night) to gpui-kit's Theme
     tray.rs         menu bar item (gpui-tray, vendored in vendor/gpui-tray with a macOS patch)
 scripts/
   shot.sh        offscreen screenshot of the UI -> PNG (the main visual check)
@@ -135,6 +135,7 @@ This builds with `--features screenshot` and runs the real app with a throwaway 
   - `font:classic|editorial|modern|clean|garamond|sans` sets the title + body font pairing.
   - `notes` opens the footnotes panel and selects the first note.
   - `nosidebar` hides the sidebar.
+  - `cvd` turns on color-blind friendly red letter (bold, underlined, blue).
   - `version:kjv` switches translation.
   - `search:<query>` opens the search results page (`~` stands for a space, e.g. `search:in:nt~pride`; bare `search:` shows suggestions).
   - `palette:<query>` opens the ⌘K palette with a query. `palette:` with an empty query shows tabs, recent chapters and commands.

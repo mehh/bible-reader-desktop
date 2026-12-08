@@ -29,9 +29,8 @@ use gpui_kit::*;
 
 use crate::chapter_view::{self, Options, Palette, note_marker, render_block};
 use crate::library::{
-    Appearance, ColorMode, DarkTheme, FONT_SIZE_RANGE, FontPairing, LINE_HEIGHT_RANGE, Library,
-    LightTheme, Settings,
-    current_translation, is_available, remote_id, saved_bible, source_label, sources,
+    ColorMode, DarkTheme, FONT_SIZE_RANGE, FontPairing, LINE_HEIGHT_RANGE, Library, LightTheme,
+    Settings, current_translation, is_available, remote_id, saved_bible, source_label, sources,
 };
 use crate::palette::{
     self, ActivateTab, COMMAND_PREFIX, CloseTabAt, OpenPassage, PinTab, RenameTab, Row,
@@ -47,8 +46,8 @@ use crate::{
     DecreaseFont, DecreaseLineSpacing, ExportSaved, FocusLeftPane, FocusReader, FocusRightPane,
     FocusSidebar, GoBack, GoForward, IncreaseFont, IncreaseLineSpacing, NewTab, NextChapter,
     NextTab, OpenCommands, OpenInNewTab, OpenInSplit, OpenPalette, PrevChapter, PrevTab,
-    ReopenClosedTab, ResetFont, ResetLineSpacing, SaveSelection, SelectTranslation, SetAppearance,
-    SetColorMode, SetDarkTheme, SetFontPairing, SetLightTheme, ShowSaved, SidebarDown, SidebarLeft,
+    ReopenClosedTab, ResetFont, ResetLineSpacing, SaveSelection, SelectTranslation, SetColorMode,
+    SetDarkTheme, SetFontPairing, SetLightTheme, ShowSaved, SidebarDown, SidebarLeft,
     SidebarNextBook, SidebarOpen, SidebarPrevBook, SidebarRight, SidebarUp, ToggleInspector,
     ToggleRedLetter, ToggleSidebar, ToggleSplit, ToggleVerseNumbers,
 };
@@ -1334,7 +1333,6 @@ impl ReaderView {
             recent: &settings.recent,
             translations: sources(cx),
             translation: &self.tab().translation,
-            appearance: settings.appearance_preset(),
             font_pairing: settings.font_pairing,
             active_pinned: self.tabs[self.active].pinned,
             search: &search,
@@ -1348,7 +1346,6 @@ impl ReaderView {
         let theme = cx.theme();
         let library = cx.global::<Library>();
         let settings = cx.global::<Settings>();
-        let appearance = settings.appearance_preset();
         let color_mode = settings.color_mode;
         let light_theme = settings.light_theme;
         let dark_theme = settings.dark_theme;
@@ -1551,7 +1548,6 @@ impl ReaderView {
                             );
                         }
                     }
-                    let _ = appearance;
                     menu
                 }),
             )
@@ -3158,7 +3154,9 @@ impl ReaderView {
                 }
             }
             "nosidebar" => self.update_settings(cx, |s| s.sidebar_open = false),
+            "cvd" => self.update_settings(cx, |s| s.red_letter_accessible = true),
             "dark" | "light" | "sepia" | "system" => {
+                use crate::library::Appearance;
                 let appearance = match name {
                     "dark" => Appearance::Dark,
                     "light" => Appearance::Light,

@@ -23,8 +23,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 use crate::library::{
-    Appearance, ColorMode, DarkTheme, FontPairing, Library, LightTheme, Settings, data_dir,
-    verse_of_the_day,
+    ColorMode, DarkTheme, FontPairing, Library, LightTheme, Settings, data_dir, verse_of_the_day,
 };
 use crate::reader::ReaderView;
 
@@ -92,13 +91,6 @@ actions!(
 #[action(namespace = bible_reader, no_json)]
 pub struct SelectTranslation {
     pub index: usize,
-}
-
-/// Quick appearance preset (menus, palette, screenshots).
-#[derive(Clone, PartialEq, Debug, Action)]
-#[action(namespace = bible_reader, no_json)]
-pub struct SetAppearance {
-    pub appearance: Appearance,
 }
 
 /// Set light / dark / match-system mode.
@@ -176,7 +168,6 @@ fn main() {
         cx.on_action(|_: &OpenShortcuts, cx| shortcuts_window::open(cx));
         cx.on_action(|_: &OpenVerseOfTheDay, cx| open_reader(Some(verse_of_the_day()), cx));
         cx.on_action(tray::copy_verse_of_the_day);
-        cx.on_action(|action: &SetAppearance, cx| set_appearance(action.appearance, cx));
         cx.on_action(|action: &SetColorMode, cx| set_color_mode(action.mode, cx));
         cx.on_action(|action: &SetLightTheme, cx| set_light_theme(action.theme, cx));
         cx.on_action(|action: &SetDarkTheme, cx| set_dark_theme(action.theme, cx));
@@ -418,6 +409,12 @@ fn open_reader(verse: Option<VerseId>, cx: &mut App) {
             // Skip under the screenshot feature so scripted captures stay clean.
             #[cfg(not(feature = "screenshot"))]
             if !cx.global::<Settings>().appearance_setup_done {
+                // Mark it done now so the chooser shows once, even if the
+                // user keeps the defaults.
+                cx.update_global::<Settings, _>(|s, _| {
+                    s.appearance_setup_done = true;
+                    s.save();
+                });
                 settings_window::open_appearance(cx);
             }
         }
@@ -425,7 +422,9 @@ fn open_reader(verse: Option<VerseId>, cx: &mut App) {
     }
 }
 
-pub(crate) fn set_appearance(appearance: Appearance, cx: &mut App) {
+/// Apply a flat appearance preset (screenshot steps).
+#[cfg(feature = "screenshot")]
+pub(crate) fn set_appearance(appearance: library::Appearance, cx: &mut App) {
     cx.update_global::<Settings, _>(|s, _| {
         appearance.apply_preset(s);
         s.appearance_setup_done = true;

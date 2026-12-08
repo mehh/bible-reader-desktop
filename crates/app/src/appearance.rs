@@ -9,19 +9,19 @@ use std::rc::Rc;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, Window, WindowAppearance, rgb};
 
-use crate::library::{ColorMode, DarkTheme, LightTheme, Settings};
+use crate::library::{DarkTheme, LightTheme, Settings};
 
 /// Apply the saved mode and per-mode themes.
 pub fn apply_from_settings(window: Option<&mut Window>, cx: &mut App) {
-    let (mode, light, dark) = {
+    let system_dark = is_dark_appearance(
+        window
+            .as_ref()
+            .map(|w| w.appearance())
+            .unwrap_or_else(|| cx.window_appearance()),
+    );
+    let (use_dark, light, dark) = {
         let s = cx.global::<Settings>();
-        (s.color_mode, s.light_theme, s.dark_theme)
-    };
-    let system_dark = is_dark_appearance(window.as_ref().map(|w| w.appearance()).unwrap_or_else(|| cx.window_appearance()));
-    let use_dark = match mode {
-        ColorMode::System => system_dark,
-        ColorMode::Light => false,
-        ColorMode::Dark => true,
+        (s.effective_dark(system_dark), s.light_theme, s.dark_theme)
     };
     if use_dark {
         match dark {

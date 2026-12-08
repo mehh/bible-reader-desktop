@@ -11,14 +11,14 @@ use bible_core::{ChapterRef, Reference, VerseId, find_book, parse_reference};
 use bible_store::{Results, SearchHit};
 use gpui_kit::Action;
 
-use crate::library::{Appearance, ColorMode, DarkTheme, FontPairing, LightTheme, SourceEntry};
+use crate::library::{ColorMode, DarkTheme, FontPairing, LightTheme, SourceEntry};
 use crate::{
     ClosePane, CloseTab, CopyChapter, CopySavedMarkdown, CopyVerse, DecreaseFont,
     DecreaseLineSpacing, ExportSaved, FocusLeftPane, FocusRightPane, IncreaseFont,
     IncreaseLineSpacing, NewTab, OpenSettings, OpenShortcuts, ReopenClosedTab, ResetFont,
-    ResetLineSpacing, SaveSelection, SelectTranslation, SetAppearance, SetColorMode, SetDarkTheme,
-    SetFontPairing, SetLightTheme, ShowSaved, ToggleInspector, ToggleRedLetter, ToggleSidebar,
-    ToggleSplit, ToggleVerseNumbers,
+    ResetLineSpacing, SaveSelection, SelectTranslation, SetColorMode, SetDarkTheme, SetFontPairing,
+    SetLightTheme, ShowSaved, ToggleInspector, ToggleRedLetter, ToggleSidebar, ToggleSplit,
+    ToggleVerseNumbers,
 };
 
 /// Verses fetched for the palette; the search page asks for more.
@@ -188,7 +188,6 @@ pub struct Context<'a> {
     pub translations: Vec<SourceEntry>,
     /// Key of the focused pane's translation.
     pub translation: &'a str,
-    pub appearance: Appearance,
     pub font_pairing: FontPairing,
     pub active_pinned: bool,
     /// The active tab shows two panes side by side.
@@ -560,9 +559,14 @@ fn appearance(query: &str, cx: &Context) -> Vec<Row> {
         )
     });
     let light = LightTheme::ALL.into_iter().map(|theme| {
+        // Each theme's own words only, so "sepia" doesn't also match White.
+        let keywords: &[&str] = match theme {
+            LightTheme::White => &["appearance", "theme", "light"],
+            LightTheme::Sepia => &["appearance", "theme", "light", "paper", "warm"],
+        };
         (
             format!("Light theme: {}", theme.label()),
-            &["appearance", "theme", "sepia", "white", "paper"][..],
+            keywords,
             Box::new(SetLightTheme { theme }) as Box<dyn Action>,
         )
     });
@@ -647,7 +651,6 @@ mod tests {
                 },
             ],
             translation: "BSB",
-            appearance: Appearance::System,
             font_pairing: FontPairing::Classic,
             active_pinned: false,
             split: false,
