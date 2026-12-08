@@ -629,6 +629,15 @@ mod tests {
     use super::*;
 
     fn with<R>(query: &str, f: impl FnOnce(Vec<Group>) -> R) -> R {
+        with_appearance(query, ColorMode::System, LightTheme::White, f)
+    }
+
+    fn with_appearance<R>(
+        query: &str,
+        color_mode: ColorMode,
+        light_theme: LightTheme,
+        f: impl FnOnce(Vec<Group>) -> R,
+    ) -> R {
         let search = |q: &str, books: RangeInclusive<u8>| Results {
             topics: vec![TopicMatch {
                 topic: Topic {
@@ -668,8 +677,8 @@ mod tests {
                 },
             ],
             translation: "BSB",
-            color_mode: ColorMode::System,
-            light_theme: LightTheme::White,
+            color_mode,
+            light_theme,
             dark_theme: DarkTheme::Night,
             font_pairing: FontPairing::Classic,
             active_pinned: false,
@@ -716,21 +725,27 @@ mod tests {
 
     #[test]
     fn active_mode_and_themes_are_left_out() {
-        with("appearance", |groups| {
-            let labels: Vec<String> = groups
-                .last()
-                .unwrap()
-                .rows
-                .iter()
-                .map(|r| r.label())
-                .collect();
-            let has = |label: &str| labels.iter().any(|l| l == label);
-            assert!(has("Mode: Dark"));
-            assert!(has("Light theme: Sepia"));
-            assert!(!has("Mode: Match System"));
-            assert!(!has("Light theme: White"));
-            assert!(!has("Dark theme: Night"));
-        });
+        let labels = |mode: ColorMode, light: LightTheme| {
+            with_appearance("appearance", mode, light, |groups| {
+                let rows = &groups.last().unwrap().rows;
+                rows.iter().map(|r| r.label()).collect::<Vec<String>>()
+            })
+        };
+        let has = |labels: &[String], label: &str| labels.iter().any(|l| l == label);
+
+        let l = labels(ColorMode::System, LightTheme::White);
+        assert!(has(&l, "Mode: Dark"));
+        assert!(has(&l, "Light theme: Sepia"));
+        assert!(!has(&l, "Mode: Match System"));
+        assert!(!has(&l, "Light theme: White"));
+        // Night is the only dark theme, so there is nothing to switch to.
+        assert!(!has(&l, "Dark theme: Night"));
+
+        let l = labels(ColorMode::Dark, LightTheme::Sepia);
+        assert!(has(&l, "Mode: Match System"));
+        assert!(has(&l, "Light theme: White"));
+        assert!(!has(&l, "Mode: Dark"));
+        assert!(!has(&l, "Light theme: Sepia"));
     }
 
     #[test]
