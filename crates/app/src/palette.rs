@@ -552,9 +552,13 @@ fn commands(query: &str, cx: &Context) -> Vec<Row> {
 /// Mode, theme and font pairing switches. Shown last, after Bible results.
 fn appearance(query: &str, cx: &Context) -> Vec<Row> {
     let modes = ColorMode::ALL.into_iter().map(|mode| {
+        let keywords: &[&str] = match mode {
+            ColorMode::System => &["appearance", "color", "mode", "auto", "macos"],
+            ColorMode::Light | ColorMode::Dark => &["appearance", "color", "mode"],
+        };
         (
             format!("Mode: {}", mode.label()),
-            &["appearance", "color", "mode", "dark", "light"][..],
+            keywords,
             Box::new(SetColorMode { mode }) as Box<dyn Action>,
         )
     });

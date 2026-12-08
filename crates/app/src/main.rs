@@ -286,7 +286,7 @@ fn main() {
 /// BIBLE_READER_SCREENSHOT=out.png   where to write the PNG (required)
 /// BIBLE_READER_GOTO="ps 23"         passage to open first
 /// BIBLE_READER_ACTIONS="palette:love one another,notes,dark"
-/// BIBLE_READER_SCREENSHOT_WINDOW=settings|shortcuts   capture that window instead
+/// BIBLE_READER_SCREENSHOT_WINDOW=settings|appearance|sources|shortcuts   capture that window instead
 #[cfg(feature = "screenshot")]
 mod screenshot {
     use std::time::Duration;
@@ -324,6 +324,12 @@ mod screenshot {
         let target = match std::env::var("BIBLE_READER_SCREENSHOT_WINDOW").as_deref() {
             Ok("settings") => {
                 settings_window::open(cx);
+                cx.global::<settings_window::SettingsWindow>()
+                    .0
+                    .unwrap_or(window)
+            }
+            Ok("appearance") => {
+                settings_window::open_appearance(cx);
                 cx.global::<settings_window::SettingsWindow>()
                     .0
                     .unwrap_or(window)

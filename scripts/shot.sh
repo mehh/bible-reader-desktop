@@ -17,7 +17,7 @@
 # (save them), note:<text> (~ = space, #words become tags; on the item saved last),
 # noteeditor (open the note and tags editor on it), saved (the Saved verses tab),
 # savedsearch:<query> (~ = space).
-# SHOT_WINDOW=settings|sources|shortcuts captures that window instead of the reader.
+# SHOT_WINDOW=settings|appearance|sources|shortcuts captures that window instead of the reader.
 # Set SHOT_SETTINGS to a settings.json to start from (e.g. with recents).
 set -euo pipefail
 

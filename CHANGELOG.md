@@ -4,12 +4,6 @@ All notable changes to Bible Reader are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-### Fixed
-- Switching to Sepia from the toolbar theme control no longer flashes the stock light theme first. Sepia colors apply in one refresh.
-
-### Changed
-- Appearance is now a **mode** (Match System / Light / Dark) plus a **theme per mode** (White or Sepia in light; Night in dark). The toolbar, menus, palette and Settings ▸ Appearance use this model. Existing `appearance` values in `settings.json` migrate automatically. New installs open Settings ▸ Appearance once to choose themes.
-
 ### Added
 - **Color-blind friendly red letter** (Settings ▸ Appearance): bold, underline and a blue color for Jesus' words so they stay distinguishable without relying on red alone.
 - An “Add more” link in translation dropdowns opens Settings ▸ Bible sources.
@@ -17,6 +11,12 @@ All notable changes to Bible Reader are documented here. The format follows [Kee
 - Privacy-friendly Vercel Web Analytics on the website, with no analytics added to the Mac app.
 - A website favicon matching the desktop app icon, with small-size and browser fallback versions.
 - YouVersion integration details in the website's opening section, with a link to setup and licensing information.
+
+### Changed
+- Appearance is now a **mode** (Match System / Light / Dark) plus a **theme per mode** (White or Sepia in light; Night in dark). The toolbar, menus, palette and Settings ▸ Appearance use this model. Existing `appearance` values in `settings.json` migrate automatically. New installs open Settings ▸ Appearance once to choose themes.
+
+### Fixed
+- Switching to Sepia from the toolbar theme control no longer flashes the stock light theme first. Sepia colors apply in one refresh.
 
 ## [0.3.0] - 2026-10-23
 

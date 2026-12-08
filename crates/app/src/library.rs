@@ -628,8 +628,10 @@ mod appearance_tests {
 
     #[test]
     fn migrates_flat_sepia_appearance() {
-        let mut s = Settings::default();
-        s.legacy_appearance = Some(Appearance::Sepia);
+        let mut s = Settings {
+            legacy_appearance: Some(Appearance::Sepia),
+            ..Default::default()
+        };
         migrate_appearance(&mut s);
         assert_eq!(s.color_mode, ColorMode::Light);
         assert_eq!(s.light_theme, LightTheme::Sepia);
@@ -639,8 +641,10 @@ mod appearance_tests {
 
     #[test]
     fn migrates_legacy_dark_bool() {
-        let mut s = Settings::default();
-        s.dark = Some(true);
+        let mut s = Settings {
+            dark: Some(true),
+            ..Default::default()
+        };
         migrate_appearance(&mut s);
         assert_eq!(s.color_mode, ColorMode::Dark);
         assert!(s.appearance_setup_done);
@@ -648,8 +652,10 @@ mod appearance_tests {
 
     #[test]
     fn effective_dark_follows_mode() {
-        let mut s = Settings::default();
-        s.color_mode = ColorMode::System;
+        let mut s = Settings {
+            color_mode: ColorMode::System,
+            ..Default::default()
+        };
         assert!(s.effective_dark(true));
         assert!(!s.effective_dark(false));
         s.color_mode = ColorMode::Light;
