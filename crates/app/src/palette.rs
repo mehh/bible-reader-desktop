@@ -188,6 +188,9 @@ pub struct Context<'a> {
     pub translations: Vec<SourceEntry>,
     /// Key of the focused pane's translation.
     pub translation: &'a str,
+    pub color_mode: ColorMode,
+    pub light_theme: LightTheme,
+    pub dark_theme: DarkTheme,
     pub font_pairing: FontPairing,
     pub active_pinned: bool,
     /// The active tab shows two panes side by side.
@@ -550,37 +553,47 @@ fn commands(query: &str, cx: &Context) -> Vec<Row> {
 }
 
 /// Mode, theme and font pairing switches. Shown last, after Bible results.
+/// The active choice of each kind is left out.
 fn appearance(query: &str, cx: &Context) -> Vec<Row> {
-    let modes = ColorMode::ALL.into_iter().map(|mode| {
-        let keywords: &[&str] = match mode {
-            ColorMode::System => &["appearance", "color", "mode", "auto", "macos"],
-            ColorMode::Light | ColorMode::Dark => &["appearance", "color", "mode"],
-        };
-        (
-            format!("Mode: {}", mode.label()),
-            keywords,
-            Box::new(SetColorMode { mode }) as Box<dyn Action>,
-        )
-    });
-    let light = LightTheme::ALL.into_iter().map(|theme| {
-        // Each theme's own words only, so "sepia" doesn't also match White.
-        let keywords: &[&str] = match theme {
-            LightTheme::White => &["appearance", "theme", "light"],
-            LightTheme::Sepia => &["appearance", "theme", "light", "paper", "warm"],
-        };
-        (
-            format!("Light theme: {}", theme.label()),
-            keywords,
-            Box::new(SetLightTheme { theme }) as Box<dyn Action>,
-        )
-    });
-    let dark = DarkTheme::ALL.into_iter().map(|theme| {
-        (
-            format!("Dark theme: {}", theme.label()),
-            &["appearance", "theme", "night", "dark"][..],
-            Box::new(SetDarkTheme { theme }) as Box<dyn Action>,
-        )
-    });
+    let modes = ColorMode::ALL
+        .into_iter()
+        .filter(|m| *m != cx.color_mode)
+        .map(|mode| {
+            let keywords: &[&str] = match mode {
+                ColorMode::System => &["appearance", "color", "mode", "auto", "macos"],
+                ColorMode::Light | ColorMode::Dark => &["appearance", "color", "mode"],
+            };
+            (
+                format!("Mode: {}", mode.label()),
+                keywords,
+                Box::new(SetColorMode { mode }) as Box<dyn Action>,
+            )
+        });
+    let light = LightTheme::ALL
+        .into_iter()
+        .filter(|t| *t != cx.light_theme)
+        .map(|theme| {
+            // Each theme's own words only, so "sepia" doesn't also match White.
+            let keywords: &[&str] = match theme {
+                LightTheme::White => &["appearance", "theme", "light"],
+                LightTheme::Sepia => &["appearance", "theme", "light", "paper", "warm"],
+            };
+            (
+                format!("Light theme: {}", theme.label()),
+                keywords,
+                Box::new(SetLightTheme { theme }) as Box<dyn Action>,
+            )
+        });
+    let dark = DarkTheme::ALL
+        .into_iter()
+        .filter(|t| *t != cx.dark_theme)
+        .map(|theme| {
+            (
+                format!("Dark theme: {}", theme.label()),
+                &["appearance", "theme", "night", "dark"][..],
+                Box::new(SetDarkTheme { theme }) as Box<dyn Action>,
+            )
+        });
     let fonts = FontPairing::ALL
         .into_iter()
         .filter(|p| *p != cx.font_pairing)
@@ -655,6 +668,9 @@ mod tests {
                 },
             ],
             translation: "BSB",
+            color_mode: ColorMode::System,
+            light_theme: LightTheme::White,
+            dark_theme: DarkTheme::Night,
             font_pairing: FontPairing::Classic,
             active_pinned: false,
             split: false,
@@ -695,6 +711,25 @@ mod tests {
             let last = groups.last().unwrap();
             assert_eq!(last.heading, "Appearance");
             assert!(last.rows[0].label().starts_with("Font: Editorial"));
+        });
+    }
+
+    #[test]
+    fn active_mode_and_themes_are_left_out() {
+        with("appearance", |groups| {
+            let labels: Vec<String> = groups
+                .last()
+                .unwrap()
+                .rows
+                .iter()
+                .map(|r| r.label())
+                .collect();
+            let has = |label: &str| labels.iter().any(|l| l == label);
+            assert!(has("Mode: Dark"));
+            assert!(has("Light theme: Sepia"));
+            assert!(!has("Mode: Match System"));
+            assert!(!has("Light theme: White"));
+            assert!(!has("Dark theme: Night"));
         });
     }
 
