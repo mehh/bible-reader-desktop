@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::component::{Theme, ThemeMode, ThemeTokens};
 use gpui_kit::{App, Hsla, Window, WindowAppearance, rgb};
 
 use crate::library::{DarkTheme, LightTheme, Settings};
@@ -54,6 +54,11 @@ fn is_dark_appearance(appearance: WindowAppearance) -> bool {
 /// and counts as "already installed", so a follow-up overlay in that same
 /// update keeps one paint. Cloning into a fresh `Rc` marks the install as new
 /// even when the active mode's config pointer was already that theme.
+///
+/// The overlay sets `colors` only, so the tokens are set to match. Otherwise a
+/// second apply (opening Settings, say) leaves `colors` as they were while
+/// `apply_config` changed the tokens, and `Theme::update` would copy the stock
+/// tokens back over the overlay. The stock themes have no gradients to lose.
 fn apply_mode_with(mode: ThemeMode, customize: fn(&mut Theme), cx: &mut App) {
     Theme::update(cx, |theme| {
         let base = if mode.is_dark() {
@@ -63,6 +68,7 @@ fn apply_mode_with(mode: ThemeMode, customize: fn(&mut Theme), cx: &mut App) {
         };
         theme.apply_config(&Rc::new((*base).clone()));
         customize(theme);
+        theme.tokens = ThemeTokens::from(&theme.colors);
     });
 }
 
@@ -110,4 +116,34 @@ fn apply_sepia(theme: &mut Theme) {
     theme.title_bar_border = rule;
     theme.scrollbar = Hsla::transparent_black();
     theme.scrollbar_thumb = c(0xCDB993);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::ColorMode;
+    use gpui_kit::TestAppContext;
+
+    /// Sepia stays after a second apply, as opening Settings does.
+    #[gpui_kit::test]
+    fn sepia_survives_a_reapply(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Settings {
+                color_mode: ColorMode::Light,
+                light_theme: LightTheme::Sepia,
+                ..Settings::default()
+            });
+            let paper = c(0xF6EEDC);
+            apply_from_settings(None, cx);
+            assert_eq!(Theme::global(cx).background, paper);
+            apply_from_settings(None, cx);
+            assert_eq!(Theme::global(cx).background, paper);
+            assert_eq!(Theme::global(cx).tokens.background.color, paper);
+
+            cx.global_mut::<Settings>().light_theme = LightTheme::White;
+            apply_from_settings(None, cx);
+            assert_ne!(Theme::global(cx).background, paper);
+        });
+    }
 }

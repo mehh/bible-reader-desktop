@@ -1336,6 +1336,7 @@ impl ReaderView {
             color_mode: settings.color_mode,
             light_theme: settings.light_theme,
             dark_theme: settings.dark_theme,
+            dark: cx.theme().mode.is_dark(),
             font_pairing: settings.font_pairing,
             active_pinned: self.tabs[self.active].pinned,
             search: &search,

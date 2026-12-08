@@ -191,6 +191,8 @@ pub struct Context<'a> {
     pub color_mode: ColorMode,
     pub light_theme: LightTheme,
     pub dark_theme: DarkTheme,
+    /// The window shows dark mode now.
+    pub dark: bool,
     pub font_pairing: FontPairing,
     pub active_pinned: bool,
     /// The active tab shows two panes side by side.
@@ -553,7 +555,8 @@ fn commands(query: &str, cx: &Context) -> Vec<Row> {
 }
 
 /// Mode, theme and font pairing switches. Shown last, after Bible results.
-/// The active choice of each kind is left out.
+/// The active choice of each kind is left out. The saved light theme still
+/// shows in dark mode, since picking it switches back to light.
 fn appearance(query: &str, cx: &Context) -> Vec<Row> {
     let modes = ColorMode::ALL
         .into_iter()
@@ -571,7 +574,7 @@ fn appearance(query: &str, cx: &Context) -> Vec<Row> {
         });
     let light = LightTheme::ALL
         .into_iter()
-        .filter(|t| *t != cx.light_theme)
+        .filter(|t| cx.dark || *t != cx.light_theme)
         .map(|theme| {
             // Each theme's own words only, so "sepia" doesn't also match White.
             let keywords: &[&str] = match theme {
@@ -680,6 +683,7 @@ mod tests {
             color_mode,
             light_theme,
             dark_theme: DarkTheme::Night,
+            dark: color_mode == ColorMode::Dark,
             font_pairing: FontPairing::Classic,
             active_pinned: false,
             split: false,
@@ -745,7 +749,8 @@ mod tests {
         assert!(has(&l, "Mode: Match System"));
         assert!(has(&l, "Light theme: White"));
         assert!(!has(&l, "Mode: Dark"));
-        assert!(!has(&l, "Light theme: Sepia"));
+        // The saved light theme shows while dark: picking it switches to light.
+        assert!(has(&l, "Light theme: Sepia"));
     }
 
     #[test]
