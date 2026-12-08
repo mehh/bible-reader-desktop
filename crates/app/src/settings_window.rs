@@ -281,57 +281,55 @@ fn pages(cx: &App, open: OpenPage) -> Vec<SettingPage> {
         .default_open(open == OpenPage::Appearance)
         .description("Mode, paper themes, and what the text shows.")
         .group(
-            SettingGroup::new()
-                .title("Mode and themes")
-                .items([
-                    SettingItem::new(
-                        "Mode",
-                        SettingField::dropdown(
-                            modes,
-                            |cx: &App| cx.global::<Settings>().color_mode.key().into(),
-                            |value: SharedString, cx: &mut App| {
-                                if let Some(mode) = ColorMode::from_key(&value) {
-                                    crate::set_color_mode(mode, cx);
-                                }
-                            },
-                        )
-                        .default_value(SharedString::from(defaults.color_mode.key())),
+            SettingGroup::new().title("Mode and themes").items([
+                SettingItem::new(
+                    "Mode",
+                    SettingField::dropdown(
+                        modes,
+                        |cx: &App| cx.global::<Settings>().color_mode.key().into(),
+                        |value: SharedString, cx: &mut App| {
+                            if let Some(mode) = ColorMode::from_key(&value) {
+                                crate::set_color_mode(mode, cx);
+                            }
+                        },
                     )
-                    .description(
-                        "Light, Dark, or Match System. Themes below are remembered for each side.",
+                    .default_value(SharedString::from(defaults.color_mode.key())),
+                )
+                .description(
+                    "Light, Dark, or Match System. Themes below are remembered for each side.",
+                )
+                .keywords(["appearance", "dark", "light", "system"]),
+                SettingItem::new(
+                    "Light theme",
+                    SettingField::dropdown(
+                        light_themes,
+                        |cx: &App| cx.global::<Settings>().light_theme.key().into(),
+                        |value: SharedString, cx: &mut App| {
+                            if let Some(theme) = LightTheme::from_key(&value) {
+                                crate::set_light_theme(theme, cx);
+                            }
+                        },
                     )
-                    .keywords(["appearance", "dark", "light", "system"]),
-                    SettingItem::new(
-                        "Light theme",
-                        SettingField::dropdown(
-                            light_themes,
-                            |cx: &App| cx.global::<Settings>().light_theme.key().into(),
-                            |value: SharedString, cx: &mut App| {
-                                if let Some(theme) = LightTheme::from_key(&value) {
-                                    crate::set_light_theme(theme, cx);
-                                }
-                            },
-                        )
-                        .default_value(SharedString::from(defaults.light_theme.key())),
+                    .default_value(SharedString::from(defaults.light_theme.key())),
+                )
+                .description("Paper used when the mode is light (White or Sepia).")
+                .keywords(["sepia", "white", "paper"]),
+                SettingItem::new(
+                    "Dark theme",
+                    SettingField::dropdown(
+                        dark_themes,
+                        |cx: &App| cx.global::<Settings>().dark_theme.key().into(),
+                        |value: SharedString, cx: &mut App| {
+                            if let Some(theme) = DarkTheme::from_key(&value) {
+                                crate::set_dark_theme(theme, cx);
+                            }
+                        },
                     )
-                    .description("Paper used when the mode is light (White or Sepia).")
-                    .keywords(["sepia", "white", "paper"]),
-                    SettingItem::new(
-                        "Dark theme",
-                        SettingField::dropdown(
-                            dark_themes,
-                            |cx: &App| cx.global::<Settings>().dark_theme.key().into(),
-                            |value: SharedString, cx: &mut App| {
-                                if let Some(theme) = DarkTheme::from_key(&value) {
-                                    crate::set_dark_theme(theme, cx);
-                                }
-                            },
-                        )
-                        .default_value(SharedString::from(defaults.dark_theme.key())),
-                    )
-                    .description("Paper used when the mode is dark.")
-                    .keywords(["night", "dark"]),
-                ]),
+                    .default_value(SharedString::from(defaults.dark_theme.key())),
+                )
+                .description("Paper used when the mode is dark.")
+                .keywords(["night", "dark"]),
+            ]),
         )
         .group(
             SettingGroup::new().title("Text display").items([
