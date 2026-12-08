@@ -129,11 +129,10 @@ mod tests {
     fn sepia_survives_a_reapply(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
-            cx.set_global(Settings {
-                color_mode: ColorMode::Light,
-                light_theme: LightTheme::Sepia,
-                ..Settings::default()
-            });
+            let mut settings = Settings::default();
+            settings.color_mode = ColorMode::Light;
+            settings.light_theme = LightTheme::Sepia;
+            cx.set_global(settings);
             let paper = c(0xF6EEDC);
             apply_from_settings(None, cx);
             assert_eq!(Theme::global(cx).background, paper);
