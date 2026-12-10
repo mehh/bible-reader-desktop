@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 use bible_core::{ChapterRef, VerseId};
-use bible_store::{Results, SearchRequest, Study, Translation, search};
+use bible_store::{
+    CompanionIndex, DailyPassage, Results, SearchRequest, Study, Translation, search,
+};
+use chrono::Datelike as _;
 use gpui_kit::{App, Global};
 use serde::{Deserialize, Serialize};
 
@@ -122,6 +125,72 @@ pub struct Settings {
     pub active_tab: usize,
     /// Optional YouVersion Platform Bibles (see `remote.rs`).
     pub youversion: YouVersionSettings,
+    /// Verse art and videos (see `companion.rs`).
+    pub verse_art: VerseArtSettings,
+}
+
+/// Which tab is active in the right-hand inspector.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InspectorTab {
+    #[default]
+    Notes,
+    Images,
+    Watch,
+}
+
+/// When CDN verse-art images may be fetched over the network.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageLoadMode {
+    /// Fetch thumbnails only while the Images tab is open (default).
+    #[default]
+    OnOpen,
+    /// Never download images; show cached ones and placeholders.
+    Never,
+}
+
+impl ImageLoadMode {
+    pub const ALL: [Self; 2] = [Self::OnOpen, Self::Never];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::OnOpen => "on_open",
+            Self::Never => "never",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OnOpen => "When I open the panel",
+            Self::Never => "Never",
+        }
+    }
+}
+
+/// Settings for verse art and videos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VerseArtSettings {
+    pub show_marks: bool,
+    pub load_images: ImageLoadMode,
+    pub cache_mb: u32,
+    pub last_inspector_tab: InspectorTab,
+}
+
+impl Default for VerseArtSettings {
+    fn default() -> Self {
+        Self {
+            show_marks: true,
+            load_images: ImageLoadMode::OnOpen,
+            cache_mb: bible_youversion::DEFAULT_CACHE_MB,
+            last_inspector_tab: InspectorTab::Notes,
+        }
+    }
 }
 
 /// A YouVersion Bible the user added. Only the label data lives here; the
@@ -156,6 +225,9 @@ impl SavedBible {
 pub struct YouVersionSettings {
     /// App key pasted in Settings. Empty falls back to `YVP_APP_KEY`.
     pub app_key: String,
+    /// The person's own bible-api server, if they run one. It is sent the app
+    /// key; empty means verse art and videos come from YouVersion.
+    pub server_url: String,
     /// Language ranges to list Bibles in ("en", "es", "*" for all).
     pub languages: Vec<String>,
     pub bibles: Vec<SavedBible>,
@@ -170,6 +242,7 @@ impl Default for YouVersionSettings {
     fn default() -> Self {
         Self {
             app_key: String::new(),
+            server_url: String::new(),
             languages: vec!["en".into()],
             bibles: Vec::new(),
             signed_in: false,
@@ -539,6 +612,7 @@ impl Default for Settings {
             tabs: Vec::new(),
             active_tab: 0,
             youversion: YouVersionSettings::default(),
+            verse_art: VerseArtSettings::default(),
         }
     }
 }
@@ -550,6 +624,12 @@ impl Global for Settings {}
 pub fn support_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support/BibleReader"))
+}
+
+/// `~/Library/Caches/BibleReader/art` for cached verse-art JPEGs.
+pub fn art_cache_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(PathBuf::from(home).join("Library/Caches/BibleReader/art"))
 }
 
 impl Settings {
@@ -727,13 +807,35 @@ const VERSES_OF_THE_DAY: &[(u8, u16, u16)] = &[
     (40, 28, 20),
 ];
 
-pub fn verse_of_the_day() -> VerseId {
-    let days = std::time::SystemTime::now()
+pub fn built_in_verse_of_the_day(unix_days: u64) -> VerseId {
+    let (b, c, v) = VERSES_OF_THE_DAY[(unix_days as usize) % VERSES_OF_THE_DAY.len()];
+    VerseId::new(b, c, v)
+}
+
+/// Resolve the daily passage for `(day_of_year, unix_days)`: uses the loaded
+/// calendar when it has `day_of_year`, else the built-in rotation.
+pub fn resolve_daily_passage(
+    companion: &CompanionIndex,
+    day_of_year: u16,
+    unix_days: u64,
+) -> DailyPassage {
+    companion
+        .votd_for_day(day_of_year)
+        .unwrap_or_else(|| DailyPassage::single(built_in_verse_of_the_day(unix_days)))
+}
+
+/// Today's daily passage: from the loaded calendar (local day-of-year) when
+/// there is one, else the built-in rotation.
+pub fn daily_passage_today(cx: &App) -> DailyPassage {
+    let day_of_year = chrono::Local::now().ordinal() as u16;
+    let unix_days = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() / 86_400)
         .unwrap_or(0);
-    let (b, c, v) = VERSES_OF_THE_DAY[(days as usize) % VERSES_OF_THE_DAY.len()];
-    VerseId::new(b, c, v)
+    match cx.try_global::<crate::companion::Companion>() {
+        Some(companion) => resolve_daily_passage(companion.index(), day_of_year, unix_days),
+        None => DailyPassage::single(built_in_verse_of_the_day(unix_days)),
+    }
 }
 
 pub fn current_translation(cx: &App) -> &Translation {
@@ -741,4 +843,41 @@ pub fn current_translation(cx: &App) -> &Translation {
     let settings = cx.global::<Settings>();
     let ix = library.index_of(&settings.translation).unwrap_or(0);
     &library.translations[ix]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daily_passage_uses_the_calendar_and_falls_back_to_builtin() {
+        let empty = CompanionIndex::default();
+        assert_eq!(
+            resolve_daily_passage(&empty, 1, 0),
+            DailyPassage::single(built_in_verse_of_the_day(0))
+        );
+        assert_eq!(
+            resolve_daily_passage(&empty, 343, 5),
+            DailyPassage::single(built_in_verse_of_the_day(5))
+        );
+
+        let mut with_cal = CompanionIndex::default();
+        with_cal.set_calendar(
+            2026,
+            &[(101, "ISA.43.18-19".into()), (102, "2CO.4.16".into())],
+        );
+        assert_eq!(
+            resolve_daily_passage(&with_cal, 101, 0),
+            DailyPassage::new(23, 43, 18, 19)
+        );
+        assert_eq!(
+            resolve_daily_passage(&with_cal, 102, 0),
+            DailyPassage::new(47, 4, 16, 16)
+        );
+        // Day not in calendar falls back cleanly to built-in rotation.
+        assert_eq!(
+            resolve_daily_passage(&with_cal, 3, 7),
+            DailyPassage::single(built_in_verse_of_the_day(7))
+        );
+    }
 }

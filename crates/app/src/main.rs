@@ -1,6 +1,7 @@
 mod app_icon;
 mod appearance;
 mod chapter_view;
+mod companion;
 mod fonts;
 mod keymap;
 mod library;
@@ -17,13 +18,13 @@ mod tabs;
 mod translation_picker;
 mod tray;
 
-use bible_core::VerseId;
+use bible_store::DailyPassage;
 use gpui_kit::base::Root;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 use crate::library::{
-    ColorMode, DarkTheme, FontPairing, Library, LightTheme, Settings, data_dir, verse_of_the_day,
+    ColorMode, DarkTheme, FontPairing, Library, LightTheme, Settings, daily_passage_today, data_dir,
 };
 use crate::reader::ReaderView;
 
@@ -148,9 +149,13 @@ fn main() {
         gpui_kit::init(cx);
         fonts::register(cx);
         cx.set_global(library);
-        cx.set_global(Settings::load());
+        let settings = Settings::load();
+        let art_cache_mb = settings.verse_art.cache_mb;
+        cx.set_global(settings);
+        cx.set_global(companion::Companion::load(art_cache_mb));
         cx.set_global(saved::Saved::load());
         remote::init(cx);
+        companion::sync(cx);
         cx.spawn(async move |cx| {
             while let Ok(urls) = url_rx.recv().await {
                 cx.update(|cx| remote::handle_urls(urls, cx));
@@ -166,7 +171,10 @@ fn main() {
         cx.on_action(|_: &OpenReader, cx| open_reader(None, cx));
         cx.on_action(|_: &OpenSettings, cx| settings_window::open(cx));
         cx.on_action(|_: &OpenShortcuts, cx| shortcuts_window::open(cx));
-        cx.on_action(|_: &OpenVerseOfTheDay, cx| open_reader(Some(verse_of_the_day()), cx));
+        cx.on_action(|_: &OpenVerseOfTheDay, cx| {
+            tray::refresh_if_date_changed(cx);
+            open_reader(Some(daily_passage_today(cx)), cx);
+        });
         cx.on_action(tray::copy_verse_of_the_day);
         cx.on_action(|action: &SetColorMode, cx| set_color_mode(action.mode, cx));
         // The palette and View menu list every theme. Picking one for the other mode also
@@ -234,6 +242,7 @@ fn main() {
                     },
                 ),
                 MenuItem::action("Saved Verses", ShowSaved),
+                MenuItem::action("Verse of the Day", OpenVerseOfTheDay),
                 MenuItem::separator(),
                 MenuItem::action("Next Chapter", NextChapter),
                 MenuItem::action("Previous Chapter", PrevChapter),
@@ -387,8 +396,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
     });
 }
 
-/// Focus the existing window or open a new one, optionally jumping to a verse.
-fn open_reader(verse: Option<VerseId>, cx: &mut App) {
+/// Focus the existing window or open a new one, optionally opening today's daily verse.
+fn open_reader(daily: Option<DailyPassage>, cx: &mut App) {
     cx.activate(true);
     let existing = cx.global::<MainWindow>();
     if let (Some(window), Some(view)) = (existing.0, existing.1.clone())
@@ -396,8 +405,8 @@ fn open_reader(verse: Option<VerseId>, cx: &mut App) {
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
     {
-        if let Some(v) = verse {
-            view.update(cx, |reader, cx| reader.go_to(v.chapter_ref(), Some(v), cx));
+        if let Some(passage) = daily {
+            view.update(cx, |reader, cx| reader.open_daily_verse(passage, cx));
         }
         return;
     }
@@ -419,8 +428,8 @@ fn open_reader(verse: Option<VerseId>, cx: &mut App) {
     });
     match opened {
         Ok((handle, view)) => {
-            if let Some(v) = verse {
-                view.update(cx, |reader, cx| reader.go_to(v.chapter_ref(), Some(v), cx));
+            if let Some(passage) = daily {
+                view.update(cx, |reader, cx| reader.open_daily_verse(passage, cx));
             }
             cx.set_global(MainWindow(handle.downcast::<Root>(), Some(view)));
             // First launch: ask for light and dark paper themes in Settings.
