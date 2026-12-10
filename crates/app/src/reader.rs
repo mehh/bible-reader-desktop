@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use bible_core::{
     BOOKS, Block, BlockKind, ChapterRef, Note, NoteKind, Testament, VerseId, VerseSet,
 };
-use bible_store::{NewSaved, Passage, SavedVerse};
+use bible_store::{DailyPassage, NewSaved, Passage, SavedVerse};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -29,7 +29,7 @@ use gpui_kit::*;
 
 use crate::chapter_view::{self, Options, Palette, note_marker, render_block};
 use crate::library::{
-    Appearance, FONT_SIZE_RANGE, FontPairing, LINE_HEIGHT_RANGE, Library, Settings,
+    Appearance, FONT_SIZE_RANGE, FontPairing, InspectorTab, LINE_HEIGHT_RANGE, Library, Settings,
     current_translation, is_available, remote_id, saved_bible, source_label, sources,
 };
 use crate::palette::{
@@ -63,6 +63,9 @@ use saved_page::SavedPage;
 #[path = "highlights.rs"]
 mod highlights;
 use highlights::highlight_color;
+
+#[path = "companion_panel.rs"]
+mod companion_panel;
 
 /// Verses picked in one pane by clicking their numbers.
 #[derive(Clone, Debug, PartialEq)]
@@ -315,6 +318,16 @@ pub struct ReaderView {
     content: HashMap<u64, Content>,
     selected_note: Option<u32>,
     inspector_open: bool,
+    inspector_tab: InspectorTab,
+    /// Per-design chosen variant size in the Images panel.
+    /// The companion feed this view last loaded from.
+    companion_generation: u64,
+    /// Verse last clicked via an art glyph or heading in the Images panel.
+    art_focus_verse: Option<u16>,
+    /// Inclusive passage target when opened from Verse of the Day (for range highlight).
+    target_range: Option<DailyPassage>,
+    /// When set, the Images inspector narrows to exact-passage art for this daily verse.
+    art_focus_passage: Option<DailyPassage>,
     expanded_book: Option<u8>,
     sidebar_scroll: ScrollHandle,
     sidebar_focus: FocusHandle,
@@ -445,6 +458,16 @@ impl ReaderView {
             // Sign-in and catalog changes repaint; a changed key or session can
             // turn a failed chapter into a loadable one on retry.
             cx.observe_global::<remote::Remote>(|_, cx| cx.notify()),
+            // Verse art repaints as it arrives; a changed key or server
+            // means loading the chapter again.
+            cx.observe_global::<crate::companion::Companion>(|this, cx| {
+                let generation = cx.global::<crate::companion::Companion>().generation();
+                if this.companion_generation != generation {
+                    this.companion_generation = generation;
+                    this.load_companion_for_chapter(cx);
+                }
+                cx.notify();
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 if cx.global::<Settings>().appearance == Appearance::System {
                     crate::appearance::reapply(window, cx);
@@ -453,6 +476,16 @@ impl ReaderView {
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+
+        let initial_tab = {
+            let saved_tab = settings.verse_art.last_inspector_tab;
+            let comp = cx.global::<crate::companion::Companion>();
+            match saved_tab {
+                InspectorTab::Images if comp.has_art() => InspectorTab::Images,
+                InspectorTab::Watch if comp.has_videos() => InspectorTab::Watch,
+                _ => InspectorTab::Notes,
+            }
+        };
 
         let mut this = Self {
             focus,
@@ -471,6 +504,11 @@ impl ReaderView {
             content: HashMap::new(),
             selected_note: None,
             inspector_open: false,
+            inspector_tab: initial_tab,
+            companion_generation: cx.global::<crate::companion::Companion>().generation(),
+            art_focus_verse: None,
+            target_range: None,
+            art_focus_passage: None,
             palette_open: false,
             palette_opens: 0,
             palette,
@@ -569,6 +607,7 @@ impl ReaderView {
         self.content.retain(|id, _| live.contains(id));
 
         self.selected_note = None;
+        self.sync_companion_for_chapter(cx);
         self.sync_focus(cx);
     }
 
@@ -759,6 +798,23 @@ impl ReaderView {
         self.tab_mut().navigate(Location { chapter, verse });
         self.show_active(cx);
         self.scroll_to_top_if_no_verse(verse);
+    }
+
+    /// Open a daily verse (single verse or range) and, with an app key, show
+    /// that passage's art beside it.
+    pub fn open_daily_verse(&mut self, passage: DailyPassage, cx: &mut Context<Self>) {
+        let has_art = cx.global::<crate::companion::Companion>().has_art();
+        self.target_range = Some(passage);
+        self.art_focus_passage = has_art.then_some(passage);
+        self.leave_saved_page();
+        self.tab_mut().navigate(Location {
+            chapter: passage.chapter_ref(),
+            verse: Some(passage.start_verse()),
+        });
+        self.show_active(cx);
+        if has_art {
+            self.open_inspector_tab_for_passage(passage, cx);
+        }
     }
 
     /// A fresh chapter opens at its title; show_active already scrolls to a verse.
@@ -1013,6 +1069,7 @@ impl ReaderView {
         }
         tab.focus_side = right;
         self.selected_note = None;
+        self.sync_companion_for_chapter(cx);
         self.sync_focus(cx);
     }
 
@@ -1539,11 +1596,16 @@ impl ReaderView {
                     ),
             )
             .child(
-                icon_button("notes", IconName::PanelRight, "Footnotes (⌥⌘N)")
+                icon_button("notes", IconName::PanelRight, "Inspector (⌥⌘N)")
                     .selected(self.inspector_open)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.inspector_open = !this.inspector_open;
-                        cx.notify();
+                        if this.inspector_open {
+                            this.close_inspector(cx);
+                        } else {
+                            this.inspector_open = true;
+                            this.load_companion_for_chapter(cx);
+                            cx.notify();
+                        }
                     })),
             );
 
@@ -1714,16 +1776,23 @@ impl ReaderView {
                         scroll_ix = Some(child_ix);
                     }
                     let mut row = div().flex().gap_1().px_3().py(px(2.));
+                    let show_art_dots = cx.global::<Settings>().verse_art.show_marks
+                        && cx.global::<crate::companion::Companion>().has_art();
                     for chapter in first..=last {
+                        let ch_ref = ChapterRef::new(num, chapter);
                         let selected = is_current && self.chapter().chapter == chapter;
-                        let cursor =
-                            has_focus && self.sidebar_cursor == ChapterRef::new(num, chapter);
+                        let cursor = has_focus && self.sidebar_cursor == ch_ref;
+                        let has_art = show_art_dots
+                            && cx
+                                .global::<crate::companion::Companion>()
+                                .chapter_has_art(ch_ref);
                         row = row.child(
                             div()
                                 .id(("chapter", num as usize * 1000 + chapter as usize))
                                 .w(px(30.))
                                 .h(px(26.))
                                 .flex()
+                                .flex_col()
                                 .items_center()
                                 .justify_center()
                                 .rounded_sm()
@@ -1740,6 +1809,15 @@ impl ReaderView {
                                 })
                                 .when(!selected, |d| d.hover(|d| d.bg(theme.sidebar_accent)))
                                 .child(chapter.to_string())
+                                .when(has_art, |d| {
+                                    d.child(div().w(px(3.)).h(px(3.)).rounded_full().bg(
+                                        if selected {
+                                            theme.primary_foreground.opacity(0.85)
+                                        } else {
+                                            theme.muted_foreground.opacity(0.6)
+                                        },
+                                    ))
+                                })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     let action = OpenPassage {
                                         chapter: ChapterRef::new(num, chapter),
@@ -1781,8 +1859,8 @@ impl ReaderView {
 
     /// One pane's chapter text. `available` is the width it can use.
     fn render_pane(&self, right: bool, available: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let settings = cx.global::<Settings>();
+        let theme = cx.theme().clone();
+        let settings = cx.global::<Settings>().clone();
         let dark = theme.mode.is_dark();
         let font_size = settings.font_size;
         let line_height = settings.line_height;
@@ -1826,13 +1904,27 @@ impl ReaderView {
             .filter(|s| s.pane == pane.id && s.chapter == pane_chapter)
             .map(|s| s.verses.clone())
             .unwrap_or_default();
+        let art_verses = if settings.verse_art.show_marks {
+            cx.global::<crate::companion::Companion>()
+                .verses_with_art(pane_chapter)
+        } else {
+            VerseSet::default()
+        };
+        let target_end = self.target_range.and_then(|r| {
+            (pane.location.chapter == r.chapter_ref()
+                && pane.location.verse == Some(r.start_verse())
+                && r.is_range())
+            .then_some(r.v_end)
+        });
         let options = Options {
             red_letter: settings.red_letter,
             show_verse_numbers: settings.show_verse_numbers,
             italic_added: pane.translation == "KJV",
             target: pane.location.verse,
+            target_end,
             saved: cx.global::<Saved>().verses_in(pane_chapter),
             selected,
+            art_verses,
         };
         let pane_key = pane.id;
         let book = pane_chapter.book;
@@ -1909,7 +2001,8 @@ impl ReaderView {
                         .text_size(px(font_size * 2.4))
                         .text_color(theme.foreground)
                         .child(chapter.to_string()),
-                ),
+                )
+                .children(self.render_chapter_companion_bar(right, pane_chapter, cx)),
         );
 
         if content.load != Load::Ready {
@@ -1943,7 +2036,7 @@ impl ReaderView {
             }
             let note_ids_for_click: Vec<u32> = rendered.notes.iter().map(|(_, id)| *id).collect();
             let mut ranges: Vec<_> = rendered.notes.iter().map(|(r, _)| r.clone()).collect();
-            // Verse numbers come after the note markers: clicking one selects the verse.
+            // Verse numbers come after note markers; art markers come last.
             let note_count = ranges.len();
             let number_verses: Vec<(u16, u16)> = rendered
                 .verse_numbers
@@ -1951,6 +2044,10 @@ impl ReaderView {
                 .filter_map(|r| rendered.verse_at(r.start))
                 .collect();
             ranges.extend(rendered.verse_numbers.iter().cloned());
+            let art_offset = ranges.len();
+            let art_marker_verses: Vec<u16> =
+                rendered.art_markers.iter().map(|(_, v)| *v).collect();
+            ranges.extend(rendered.art_markers.iter().map(|(r, _)| r.clone()));
             let segments = rendered.segments.clone();
             // Footnote text for the hover popover, by marker range.
             let tips: Vec<(std::ops::Range<usize>, SharedString)> = rendered
@@ -1988,15 +2085,25 @@ impl ReaderView {
                         click_entity
                             .update(cx, |this, cx| {
                                 this.selected_note = Some(id);
-                                this.inspector_open = true;
-                                cx.notify();
+                                this.open_inspector_tab(InspectorTab::Notes, None, cx);
                             })
                             .ok();
-                    } else if let Some(verse) = number_verses.get(range_ix - note_count).copied() {
+                    } else if range_ix < art_offset
+                        && let Some(verse) = number_verses.get(range_ix - note_count).copied()
+                    {
                         let shift = window.modifiers().shift;
                         click_entity
                             .update(cx, |this, cx| {
                                 this.click_verse(pane_key, pane_chapter, verse, shift, cx)
+                            })
+                            .ok();
+                    } else if let Some(verse) = art_marker_verses
+                        .get(range_ix.saturating_sub(art_offset))
+                        .copied()
+                    {
+                        click_entity
+                            .update(cx, |this, cx| {
+                                this.open_inspector_tab(InspectorTab::Images, Some(verse), cx);
                             })
                             .ok();
                     }
@@ -2110,7 +2217,7 @@ impl ReaderView {
             column = column.child(el);
         }
 
-        if let Some(bible) = saved_bible(settings, &pane.translation)
+        if let Some(bible) = saved_bible(&settings, &pane.translation)
             && content.load == Load::Ready
         {
             // YouVersion requires the version's attribution next to its text.
@@ -2568,76 +2675,90 @@ impl ReaderView {
     fn render_inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let abbrev = source_label(cx, &self.tab().translation);
-        let no_content = Content::default();
-        let notes = &self.focused_content().unwrap_or(&no_content).notes;
-        let mut list = div()
-            .id("notes")
-            .flex()
-            .flex_col()
-            .gap_2()
-            .overflow_y_scroll()
-            .size_full()
-            .p_3();
-        if let Some(saved) = self.render_saved_in_chapter(cx) {
-            list = list.child(saved);
-        }
-        if let Some(related) = self.render_related_verses(cx) {
-            list = list.child(related);
-        }
-        if notes.is_empty() {
-            list = list.child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("No notes in this chapter."),
-            );
-        }
-        for (ix, note) in notes.iter().enumerate() {
-            let selected = self.selected_note == Some(note.id);
-            let label = match note.kind {
-                NoteKind::Footnote => "",
-                NoteKind::CrossReference => "Cross-ref · ",
-            };
-            let verse = note.verse;
-            list = list.child(
-                div()
-                    .id(("note", ix))
-                    .p_2()
-                    .rounded_md()
-                    .text_sm()
-                    .cursor_pointer()
-                    .when(selected, |d| {
-                        d.bg(theme.accent).text_color(theme.accent_foreground)
-                    })
-                    .when(!selected, |d| d.hover(|d| d.bg(theme.muted)))
-                    .child(
+        let companion = cx.global::<crate::companion::Companion>();
+        let active_tab = match self.inspector_tab {
+            InspectorTab::Images if companion.has_art() => InspectorTab::Images,
+            InspectorTab::Watch if companion.has_videos() => InspectorTab::Watch,
+            _ => InspectorTab::Notes,
+        };
+        let body: AnyElement = match active_tab {
+            InspectorTab::Images => self.render_images_tab(cx).into_any_element(),
+            InspectorTab::Watch => self.render_watch_tab(cx).into_any_element(),
+            InspectorTab::Notes => {
+                let no_content = Content::default();
+                let notes = &self.focused_content().unwrap_or(&no_content).notes;
+                let mut list = div()
+                    .id("notes")
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .overflow_y_scroll()
+                    .size_full()
+                    .p_3();
+                if let Some(saved) = self.render_saved_in_chapter(cx) {
+                    list = list.child(saved);
+                }
+                if let Some(related) = self.render_related_verses(cx) {
+                    list = list.child(related);
+                }
+                if notes.is_empty() {
+                    list = list.child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_sm()
                             .text_color(theme.muted_foreground)
-                            .child(format!(
-                                "{} {}{}:{}",
-                                note_marker(ix),
-                                label,
-                                verse.chapter(),
-                                verse.verse()
-                            )),
-                    )
-                    .child(note.text.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let Some(id) = this
-                            .focused_content()
-                            .and_then(|c| c.notes.get(ix))
-                            .map(|n| n.id)
-                        else {
-                            return;
-                        };
-                        this.selected_note = Some(id);
-                        this.tab_mut().location.verse = Some(verse);
-                        cx.notify();
-                    })),
-            );
-        }
+                            .child("No notes in this chapter."),
+                    );
+                }
+                for (ix, note) in notes.iter().enumerate() {
+                    let selected = self.selected_note == Some(note.id);
+                    let label = match note.kind {
+                        NoteKind::Footnote => "",
+                        NoteKind::CrossReference => "Cross-ref · ",
+                    };
+                    let verse = note.verse;
+                    list = list.child(
+                        div()
+                            .id(("note", ix))
+                            .p_2()
+                            .rounded_md()
+                            .text_sm()
+                            .cursor_pointer()
+                            .when(selected, |d| {
+                                d.bg(theme.accent).text_color(theme.accent_foreground)
+                            })
+                            .when(!selected, |d| d.hover(|d| d.bg(theme.muted)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!(
+                                        "{} {}{}:{}",
+                                        note_marker(ix),
+                                        label,
+                                        verse.chapter(),
+                                        verse.verse()
+                                    )),
+                            )
+                            .child(note.text.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let Some(id) = this
+                                    .focused_content()
+                                    .and_then(|c| c.notes.get(ix))
+                                    .map(|n| n.id)
+                                else {
+                                    return;
+                                };
+                                this.selected_note = Some(id);
+                                this.tab_mut().location.verse = Some(verse);
+                                cx.notify();
+                            })),
+                    );
+                }
+                list.into_any_element()
+            }
+        };
+
         div()
             .w(px(280.))
             .h_full()
@@ -2647,33 +2768,8 @@ impl ReaderView {
             .border_l_1()
             .border_color(theme.border)
             .bg(theme.sidebar)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pl_3()
-                    .pr_2()
-                    .py_1()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.muted_foreground)
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(format!("NOTES · {abbrev}"))
-                    .child(
-                        Button::new("close-notes")
-                            .icon(IconName::Close)
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Close notes (⌥⌘N)")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.inspector_open = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(list)
+            .child(self.render_inspector_header(&abbrev, cx))
+            .child(body)
     }
 
     /// Cross-references for the verse the reader jumped to, above the notes.
@@ -3070,6 +3166,10 @@ impl ReaderView {
                     .and_then(|c| c.notes.first())
                     .map(|n| n.id);
             }
+            "daily" => {
+                let passage = crate::library::daily_passage_today(cx);
+                self.open_daily_verse(passage, cx);
+            }
             // YouVersion fixtures (see remote::demo): a fake Bible with cached text.
             "yvdemo" => {
                 crate::remote::demo::seed(cx);
@@ -3333,8 +3433,13 @@ impl Render for ReaderView {
                 this.update_settings(cx, |s| s.show_verse_numbers = !s.show_verse_numbers)
             }))
             .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| {
-                this.inspector_open = !this.inspector_open;
-                cx.notify();
+                if this.inspector_open {
+                    this.close_inspector(cx);
+                } else {
+                    this.inspector_open = true;
+                    this.load_companion_for_chapter(cx);
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(Self::go_back))
             .on_action(cx.listener(Self::go_forward))
@@ -3405,6 +3510,10 @@ mod tests {
             crate::bind_keys(cx);
             cx.set_global(library);
             cx.set_global(Settings::default());
+            cx.set_global(crate::companion::Companion::empty(
+                std::env::temp_dir().join("bible-reader-test-empty-art-cache"),
+                50,
+            ));
             cx.set_global(Saved::in_memory());
             setup(cx);
             let (window, view) = gpui_kit::open_window(
@@ -4674,5 +4783,245 @@ mod tests {
         let requests = cx.read(|cx| cx.global::<remote::Remote>().requests_made());
         assert_eq!(requests, 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[gpui_kit::test]
+    fn without_personal_data_companion_stays_hidden(cx: &mut TestAppContext) {
+        let Some((window, _)) = open(cx) else { return };
+        with_window(window, cx, |window, cx| {
+            assert!(window.try_find("chapter-art-pill").is_none());
+            assert!(window.try_find("chapter-watch-pill").is_none());
+            window.click("notes", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("inspector-tab-images").is_none());
+            assert!(window.try_find("inspector-tab-watch").is_none());
+        });
+    }
+
+    /// A companion holding synthetic data and no feed, so nothing is requested.
+    fn companion_with(
+        name: &str,
+        art: &[(u16, u16)],
+        votd: &[(u16, &str)],
+    ) -> crate::companion::Companion {
+        let dir = std::env::temp_dir().join(format!(
+            "bible-reader-{name}-ui-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut companion = crate::companion::Companion::empty(dir, 50);
+        let chapter = ChapterRef::new(43, 1);
+        let designs = art
+            .iter()
+            .enumerate()
+            .map(|(ix, (v_start, v_end))| bible_store::DesignMeta {
+                id: 500 + ix as i64,
+                book: 43,
+                chapter: 1,
+                v_start: *v_start,
+                v_end: *v_end,
+                size: bible_store::VariantSize {
+                    width: 1280,
+                    height: 1280,
+                },
+                url: "http://127.0.0.1:9/never".into(),
+                attribution: "© Synthetic".into(),
+            })
+            .collect();
+        companion.apply_images(chapter, designs);
+        companion.apply_calendar(
+            2026,
+            bible_store::feeds::Calendar {
+                days: votd.iter().map(|(d, p)| (*d, (*p).to_string())).collect(),
+                ..Default::default()
+            },
+        );
+        companion
+    }
+
+    #[gpui_kit::test]
+    fn companion_pills_open_images_and_watch_tabs_offline(cx: &mut TestAppContext) {
+        // One design and one video on John 1:1 (the default starting chapter).
+        let mut companion = companion_with("companion", &[(1, 1)], &[(12, "JHN.1.1")]);
+        companion.apply_videos(vec![bible_store::CatalogVideo {
+            bible_com_id: 99901,
+            title: "John 1".into(),
+            runtime_secs: 300,
+            passage_ids: vec!["JHN.1.1".into()],
+        }]);
+        let Some((window, view)) = open_with(cx, move |cx| {
+            cx.update_global::<Settings, _>(|s, _| {
+                s.verse_art.load_images = crate::library::ImageLoadMode::Never;
+            });
+            cx.set_global(companion);
+        }) else {
+            return;
+        };
+
+        with_window(window, cx, |window, cx| {
+            assert!(window.try_find("chapter-art-pill").is_some());
+            assert!(window.try_find("chapter-watch-pill").is_some());
+            window.click("chapter-art-pill", cx);
+        });
+        view.read_with(cx, |v, _| {
+            assert!(v.inspector_open);
+            assert_eq!(v.inspector_tab, InspectorTab::Images);
+        });
+
+        with_window(window, cx, |window, cx| {
+            window.click("inspector-tab-watch", cx);
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.inspector_tab, InspectorTab::Watch);
+        });
+
+        with_window(window, cx, |window, cx| {
+            window.click("inspector-tab-notes", cx);
+        });
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.inspector_tab, InspectorTab::Notes);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn daily_verse_opens_exact_passage_art_handles_ranges_no_art_and_rollover(
+        cx: &mut TestAppContext,
+    ) {
+        // Art on exactly JHN 1:1-2 and on JHN 1:5; none for JHN 1:3.
+        let companion = companion_with(
+            "daily-verse",
+            &[(1, 2), (5, 5)],
+            &[(1, "JHN.1.1-2"), (2, "JHN.1.3")],
+        );
+        let Some((window, view)) = open_with(cx, move |cx| {
+            cx.update_global::<Settings, _>(|s, _| {
+                s.verse_art.load_images = crate::library::ImageLoadMode::Never;
+            });
+            cx.set_global(companion);
+        }) else {
+            return;
+        };
+
+        // Before opening daily verse, inspector stays closed (no image requests triggered).
+        view.read_with(cx, |v, _| {
+            assert!(!v.inspector_open);
+            assert!(v.art_focus_passage.is_none());
+        });
+
+        // Day 1: verse range JHN 1:1-2 with exact art beside it, plus button to show all chapter art.
+        let day1 = bible_store::DailyPassage::new(43, 1, 1, 2);
+        view.update(cx, |reader, cx| reader.open_daily_verse(day1, cx));
+        with_window(window, cx, |window, cx| {
+            assert!(window.try_find("show-all-chapter-art").is_some());
+            window.click("show-all-chapter-art", cx);
+        });
+        view.read_with(cx, |v, _| {
+            assert!(v.inspector_open);
+            assert_eq!(v.inspector_tab, InspectorTab::Images);
+            assert_eq!(v.target(), Some(VerseId::new(43, 1, 1)));
+            assert_eq!(v.target_range, Some(day1));
+            assert!(v.art_focus_passage.is_none());
+        });
+
+        // Day 2 rollover: JHN 1:3 has no exact art, narrows cleanly without failing.
+        let day2 = bible_store::DailyPassage::new(43, 1, 3, 3);
+        view.update(cx, |reader, cx| reader.open_daily_verse(day2, cx));
+        with_window(window, cx, |window, _| {
+            assert!(window.try_find("show-all-chapter-art").is_some());
+        });
+        view.read_with(cx, |v, _| {
+            assert!(v.inspector_open);
+            assert_eq!(v.inspector_tab, InspectorTab::Images);
+            assert_eq!(v.target(), Some(VerseId::new(43, 1, 3)));
+            assert_eq!(v.target_range, Some(day2));
+            assert_eq!(v.art_focus_passage, Some(day2));
+        });
+    }
+
+    /// A stand-in bible-api on this machine, recording each request's head.
+    fn serve_chapter_guide() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                    head.push_str(&line);
+                    line.clear();
+                }
+                let body = if head.starts_with("GET /api/v1/chapter-guide/") {
+                    r#"{"art":{"groups":[{"vStart":1,"vEnd":1,"items":[{"sha256":"aa","width":1280,"height":1280,"attribution":"Synthetic","thumbUrl":"http://127.0.0.1:9/a"}]}]},
+                        "videos":{"primary":[{"bibleComId":7,"title":"Synthetic"}],"alsoMentions":[],"bookOverviews":[]},
+                        "flags":{"trending":[]}}"#
+                } else {
+                    r#"{"votd":[],"art":{"JHN.1":1},"videos":{"JHN.1":1}}"#
+                };
+                log.lock().unwrap().push(head);
+                let mut stream = stream;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (url, seen)
+    }
+
+    #[gpui_kit::test]
+    fn a_configured_server_fills_the_chapter_using_the_app_key(cx: &mut TestAppContext) {
+        let (url, seen) = serve_chapter_guide();
+        let companion = companion_with("server", &[], &[]);
+        let Some((window, view)) = open_with(cx, move |cx| {
+            cx.update_global::<Settings, _>(|s, _| {
+                s.youversion.app_key = "test-key".into();
+                s.youversion.server_url = url;
+                s.verse_art.load_images = crate::library::ImageLoadMode::Never;
+            });
+            cx.set_global(companion);
+            crate::companion::sync(cx);
+        }) else {
+            return;
+        };
+        cx.run_until_parked();
+
+        with_window(window, cx, |window, cx| {
+            assert!(window.try_find("chapter-watch-pill").is_some());
+            window.click("chapter-art-pill", cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.inspector_tab, InspectorTab::Images);
+        });
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen.iter()
+                .any(|h| h.starts_with("GET /api/v1/chapter-guide/JHN.1?"))
+        );
+        assert!(
+            seen.iter()
+                .all(|h| { h.to_ascii_lowercase().contains("x-yvp-app-key: test-key") })
+        );
+    }
+
+    #[gpui_kit::test]
+    fn daily_verse_without_an_app_key_keeps_inspector_closed(cx: &mut TestAppContext) {
+        let Some((window, view)) = open(cx) else {
+            return;
+        };
+        let builtin =
+            bible_store::DailyPassage::single(crate::library::built_in_verse_of_the_day(0));
+        view.update(cx, |reader, cx| reader.open_daily_verse(builtin, cx));
+        with_window(window, cx, |_, _| {});
+        view.read_with(cx, |v, _| {
+            assert!(!v.inspector_open);
+            assert_eq!(v.chapter(), builtin.chapter_ref());
+            assert_eq!(v.target(), Some(builtin.start_verse()));
+        });
     }
 }

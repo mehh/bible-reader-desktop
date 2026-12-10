@@ -196,6 +196,7 @@ dependencies = [
  "bible-core",
  "bible-store",
  "bible-youversion",
+ "chrono",
  "gpui-kit",
  "gpui-tray",
  "image",
@@ -608,6 +609,7 @@ dependencies = [
  "anyhow",
  "bible-core",
  "rusqlite",
+ "serde",
  "serde_json",
 ]
 
